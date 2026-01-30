@@ -17,11 +17,19 @@ export async function putAgentIndexEntry(entry) {
   const command = new PutItemCommand({
     TableName: config.tables.agentIndex,
     Item: attributes,
+    // Only insert if the item doesn't already exist
+    ConditionExpression: 'attribute_not_exists(taskkind) AND attribute_not_exists(identifier)',
   })
 
   try {
     await dynamoClient.send(command)
   } catch (error) {
+    // Ignore ConditionalCheckFailedException - item already exists
+    // @ts-ignore - error is unknown but we check the name property
+    if (error?.name === 'ConditionalCheckFailedException') {
+      console.warn(`Agent index entry already exists: ${JSON.stringify(attributes)}`)
+      return // Skip duplicate
+    }
     throw new Error(
       `Failed to put agent index entry: ${getErrorMessage(error)}`
     )
@@ -79,12 +87,21 @@ export async function consumeAgentIndexEntries(entries) {
             const retryCommand = new PutItemCommand({
               TableName: tableName,
               Item: item.PutRequest.Item,
+              // Only insert if the item doesn't already exist
+              ConditionExpression: 'attribute_not_exists(taskkind) AND attribute_not_exists(identifier)',
             })
             await dynamoClient.send(retryCommand)
             processed++
             failed--
           } catch (error) {
-            console.error(`Failed to retry item: ${getErrorMessage(error)}`)
+            // @ts-ignore - error is unknown but we check the name property
+            if (error.name === 'ConditionalCheckFailedException') {
+              // Item already exists, count as processed
+              processed++
+              failed--
+            } else {
+              console.error(`Failed to retry item: ${getErrorMessage(error)}`)
+            }
           }
         }
       }
